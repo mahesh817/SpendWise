@@ -51,6 +51,12 @@
           </button>
         </li>
         <li>
+          <button type="button" class="nav-btn" id="nav-bills">
+            <span class="nav-icon" aria-hidden="true">📅</span>
+            <span class="nav-label">Bills &amp; Debts</span>
+          </button>
+        </li>
+        <li>
           <button type="button" class="nav-btn" id="nav-reports">
             <span class="nav-icon" aria-hidden="true">📄</span>
             <span class="nav-label">Reports</span>
@@ -322,7 +328,10 @@
           <article class="card">
             <div class="card-header">
               <h3>💳 All Transactions</h3>
-              <span class="muted-count" id="txCountLabel">0 entries</span>
+              <div class="card-header-actions">
+                <button type="button" class="btn btn-small btn-outline" id="openCsvImportBtn">📥 Import CSV</button>
+                <span class="muted-count" id="txCountLabel">0 entries</span>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -344,13 +353,20 @@
 
           <article class="card">
             <div class="card-header">
-              <h3>🔄 Recurring Monthly Expenses</h3>
-              <span class="muted-count">Auto-added on due day</span>
+              <h3>🔄 Recurring Transactions &amp; Subscriptions</h3>
+              <span class="muted-count" id="recurringSummaryBadge">Auto-added on due date</span>
             </div>
             <form id="recurringForm" class="inline-form">
               <div class="form-group">
                 <label for="recTitleInput">Title</label>
-                <input type="text" id="recTitleInput" placeholder="e.g., Hostel Rent, Wi-Fi" required>
+                <input type="text" id="recTitleInput" placeholder="e.g., Netflix, Rent, Salary" required>
+              </div>
+              <div class="form-group">
+                <label for="recTypeInput">Type</label>
+                <select id="recTypeInput">
+                  <option value="expense">Expense</option>
+                  <option value="income">Income</option>
+                </select>
               </div>
               <div class="form-group">
                 <label for="recAmountInput">Amount</label>
@@ -361,7 +377,15 @@
                 <select id="recCategoryInput"></select>
               </div>
               <div class="form-group">
-                <label for="recDayInput">Day of Month (1-28)</label>
+                <label for="recFrequencyInput">Frequency</label>
+                <select id="recFrequencyInput">
+                  <option value="monthly">Monthly</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="yearly">Yearly</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="recDayInput">Day (1-28)</label>
                 <input type="number" id="recDayInput" min="1" max="28" value="1" required>
               </div>
               <div class="form-group form-action">
@@ -491,6 +515,119 @@
           <div id="goalsContainer" class="cards-grid"></div>
         </section>
 
+        <!-- 5B. BILLS & DEBTS SECTION -->
+        <section class="page-section" id="bills-section">
+          <div class="summary-grid">
+            <article class="card summary-card">
+              <div class="summary-head">
+                <span class="summary-title">Unpaid Bills Total</span>
+                <span class="summary-badge warning">📅</span>
+              </div>
+              <div class="summary-value" id="billsTotalDue">₹0</div>
+              <div class="summary-sub" id="billsDueCountLabel">0 upcoming bills</div>
+            </article>
+            <article class="card summary-card">
+              <div class="summary-head">
+                <span class="summary-title">Overdue Bills</span>
+                <span class="summary-badge expense">⚠️</span>
+              </div>
+              <div class="summary-value text-expense" id="billsOverdueCount">0</div>
+              <div class="summary-sub">Needs immediate attention</div>
+            </article>
+            <article class="card summary-card">
+              <div class="summary-head">
+                <span class="summary-title">Owed To You (Lent)</span>
+                <span class="summary-badge income">🤝</span>
+              </div>
+              <div class="summary-value text-income" id="debtsOwedToYou">₹0</div>
+              <div class="summary-sub">Money to receive</div>
+            </article>
+            <article class="card summary-card">
+              <div class="summary-head">
+                <span class="summary-title">You Owe (Borrowed)</span>
+                <span class="summary-badge expense">💳</span>
+              </div>
+              <div class="summary-value text-expense" id="debtsYouOwe">₹0</div>
+              <div class="summary-sub">Pending repayments</div>
+            </article>
+          </div>
+
+          <div class="two-col-grid">
+            <article class="card">
+              <div class="card-header">
+                <h3>📅 Bill Reminders</h3>
+                <span class="muted-count">Track due dates &amp; pay in 1 click</span>
+              </div>
+              <form id="billForm" class="stack-form">
+                <div class="two-col-form">
+                  <div class="form-group">
+                    <label for="billTitleInput">Bill Name *</label>
+                    <input type="text" id="billTitleInput" placeholder="e.g., Electricity Bill, Credit Card" required>
+                  </div>
+                  <div class="form-group">
+                    <label for="billAmountInput">Amount *</label>
+                    <input type="number" id="billAmountInput" min="1" step="0.01" placeholder="1200" required>
+                  </div>
+                </div>
+                <div class="two-col-form">
+                  <div class="form-group">
+                    <label for="billDueDateInput">Due Date *</label>
+                    <input type="date" id="billDueDateInput" required>
+                  </div>
+                  <div class="form-group">
+                    <label for="billCategoryInput">Category</label>
+                    <select id="billCategoryInput"></select>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="billNoteInput">Notes</label>
+                  <input type="text" id="billNoteInput" placeholder="Optional consumer ID or note">
+                </div>
+                <button type="submit" class="btn btn-primary">Add Bill Reminder</button>
+              </form>
+              <div id="billsList" class="recurring-list"></div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <h3>🤝 Debt &amp; IOU Tracker</h3>
+                <span class="muted-count">Lent &amp; borrowed money</span>
+              </div>
+              <form id="debtForm" class="stack-form">
+                <div class="two-col-form">
+                  <div class="form-group">
+                    <label for="debtPersonInput">Person / Friend *</label>
+                    <input type="text" id="debtPersonInput" placeholder="e.g., Rahul, Priya" required>
+                  </div>
+                  <div class="form-group">
+                    <label for="debtAmountInput">Amount *</label>
+                    <input type="number" id="debtAmountInput" min="1" step="0.01" placeholder="500" required>
+                  </div>
+                </div>
+                <div class="two-col-form">
+                  <div class="form-group">
+                    <label for="debtDirectionInput">Type</label>
+                    <select id="debtDirectionInput">
+                      <option value="lent">I Lent (Owed to me)</option>
+                      <option value="borrowed">I Borrowed (I owe)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="debtDueDateInput">Expected Date</label>
+                    <input type="date" id="debtDueDateInput">
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="debtNoteInput">Reason / Note</label>
+                  <input type="text" id="debtNoteInput" placeholder="e.g., Dinner split, Cab fare">
+                </div>
+                <button type="submit" class="btn btn-primary">Add IOU Entry</button>
+              </form>
+              <div id="debtsList" class="recurring-list"></div>
+            </article>
+          </div>
+        </section>
+
         <!-- 6. REPORTS SECTION -->
         <section class="page-section" id="reports-section">
           <article class="card">
@@ -608,6 +745,8 @@
                   <option value="$">$ (USD - Dollar)</option>
                   <option value="€">€ (EUR - Euro)</option>
                   <option value="£">£ (GBP - Pound)</option>
+                  <option value="¥">¥ (JPY - Yen)</option>
+                  <option value="S$">S$ (SGD - Singapore Dollar)</option>
                 </select>
               </div>
             </article>
@@ -630,9 +769,55 @@
 
           <article class="card">
             <div class="card-header">
+              <h3>💱 Quick Currency Converter</h3>
+              <span class="muted-count">Instant reference rates</span>
+            </div>
+            <div class="converter-grid">
+              <div class="form-group">
+                <label for="convAmountInput">Amount</label>
+                <input type="number" id="convAmountInput" min="0" step="0.01" value="1000">
+              </div>
+              <div class="form-group">
+                <label for="convFromSelect">From</label>
+                <select id="convFromSelect">
+                  <option value="₹">₹ INR</option>
+                  <option value="$">$ USD</option>
+                  <option value="€">€ EUR</option>
+                  <option value="£">£ GBP</option>
+                  <option value="¥">¥ JPY</option>
+                  <option value="S$">S$ SGD</option>
+                </select>
+              </div>
+              <div class="form-group form-action">
+                <button type="button" class="btn btn-outline" id="convSwapBtn" title="Swap currencies">⇄</button>
+              </div>
+              <div class="form-group">
+                <label for="convToSelect">To</label>
+                <select id="convToSelect">
+                  <option value="$">$ USD</option>
+                  <option value="₹">₹ INR</option>
+                  <option value="€">€ EUR</option>
+                  <option value="£">£ GBP</option>
+                  <option value="¥">¥ JPY</option>
+                  <option value="S$">S$ SGD</option>
+                </select>
+              </div>
+            </div>
+            <div class="converter-result" id="convResultDisplay">1,000.00 INR = 11.90 USD</div>
+            <div style="margin-top: 12px; text-align: right;">
+              <button type="button" class="btn btn-small btn-outline" id="convertCurrencyDataBtn">Convert All App Data (From → To)</button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
               <h3>🏷️ Manage Expense Categories</h3>
             </div>
             <form id="categoryForm" class="inline-form">
+              <div class="form-group icon-input-group">
+                <label for="newCategoryIconInput">Icon</label>
+                <input type="text" id="newCategoryIconInput" maxlength="4" placeholder="🏷️" value="🏷️">
+              </div>
               <div class="form-group">
                 <label for="newCategoryInput">New Category Name</label>
                 <input type="text" id="newCategoryInput" placeholder="e.g., Travel, Subscriptions" required>
@@ -704,6 +889,11 @@
           <input type="text" id="txDescInput" placeholder="e.g., Lunch at canteen, Monthly allowance">
         </div>
 
+        <div class="form-group">
+          <label for="txTagsInput">Tags (comma-separated)</label>
+          <input type="text" id="txTagsInput" placeholder="e.g., work, travel, urgent">
+        </div>
+
         <p class="form-error hidden" id="txFormError"></p>
 
         <div class="modal-actions">
@@ -711,6 +901,91 @@
           <button type="submit" class="btn btn-primary" id="saveTxBtn">Save Transaction</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- CSV Statement Import Modal -->
+  <div class="modal-backdrop hidden" id="csvImportModal" role="dialog" aria-modal="true" aria-labelledby="csvModalTitle">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="csvModalTitle">📥 Import Bank / Statement CSV</h3>
+        <button type="button" class="modal-close" id="closeCsvModalBtn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="stack-form">
+        <div class="two-col-form">
+          <div class="form-group">
+            <label for="csvFileInput">Upload CSV File</label>
+            <input type="file" id="csvFileInput" accept=".csv,text/csv">
+          </div>
+          <div class="form-group">
+            <label for="csvDefaultCategory">Default Category</label>
+            <select id="csvDefaultCategory"></select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="csvTextInput">Or Paste CSV Rows (with header row)</label>
+          <textarea id="csvTextInput" rows="4" placeholder="Date,Description,Amount,Type&#10;2026-12-01,Coffee Shop,180,expense&#10;2026-12-02,Freelance Payout,5000,income"></textarea>
+        </div>
+        <div class="filter-grid">
+          <div class="form-group">
+            <label for="csvDateCol">Date Column</label>
+            <select id="csvDateCol"></select>
+          </div>
+          <div class="form-group">
+            <label for="csvDescCol">Description Column</label>
+            <select id="csvDescCol"></select>
+          </div>
+          <div class="form-group">
+            <label for="csvAmountCol">Amount Column</label>
+            <select id="csvAmountCol"></select>
+          </div>
+          <div class="form-group">
+            <label for="csvTypeCol">Type Column</label>
+            <select id="csvTypeCol"></select>
+          </div>
+        </div>
+        <div class="two-col-form">
+          <div class="form-group">
+            <label for="csvDefaultType">Fallback Type (if no Type column)</label>
+            <select id="csvDefaultType">
+              <option value="auto">Auto (negative = expense, positive = income)</option>
+              <option value="expense">Always Expense</option>
+              <option value="income">Always Income</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="csvDefaultMethod">Default Payment Method</label>
+            <select id="csvDefaultMethod">
+              <option value="Card">Card</option>
+              <option value="UPI">UPI</option>
+              <option value="Cash">Cash</option>
+            </select>
+          </div>
+        </div>
+        <div class="csv-preview-header">
+          <strong>Preview</strong>
+          <span class="muted-count" id="csvPreviewCount">0 valid rows ready</span>
+        </div>
+        <div class="table-wrap csv-preview-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Description</th>
+                <th>Type</th>
+                <th class="text-right">Amount</th>
+              </tr>
+            </thead>
+            <tbody id="csvPreviewBody">
+              <tr><td colspan="4" class="empty-state">Upload or paste CSV data to preview rows.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="cancelCsvModalBtn">Cancel</button>
+          <button type="button" class="btn btn-primary" id="confirmCsvImportBtn" disabled>Import Transactions</button>
+        </div>
+      </div>
     </div>
   </div>
 

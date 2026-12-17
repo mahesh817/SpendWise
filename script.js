@@ -8,6 +8,9 @@ var STORAGE_KEYS = {
   goals: "spendwiseGoals",
   recurring: "spendwiseRecurring",
   categories: "spendwiseCategories",
+  categoryIcons: "spendwiseCategoryIcons",
+  bills: "spendwiseBills",
+  debts: "spendwiseDebts",
   settings: "spendwiseSettings"
 };
 
@@ -40,7 +43,21 @@ var budgetsList = [];
 var goalsList = [];
 var recurringList = [];
 var categoriesList = [];
+var customCategoryIcons = {};
+var billsList = [];
+var debtsList = [];
 var appSettings = { theme: "light", currency: "₹" };
+
+// Reference exchange rates relative to 1 USD
+var CURRENCY_RATES = {
+  "$": { code: "USD", rateFromUsd: 1 },
+  "₹": { code: "INR", rateFromUsd: 84.0 },
+  "€": { code: "EUR", rateFromUsd: 0.92 },
+  "£": { code: "GBP", rateFromUsd: 0.79 },
+  "¥": { code: "JPY", rateFromUsd: 153.0 },
+  "S$": { code: "SGD", rateFromUsd: 1.34 }
+};
+var csvParsedState = { headers: [], rows: [] };
 
 var activePageName = "dashboard";
 var dashBarChartObj = null;
@@ -126,6 +143,9 @@ function loadAllData() {
   goalsList = loadData(STORAGE_KEYS.goals, []);
   recurringList = loadData(STORAGE_KEYS.recurring, []);
   categoriesList = loadData(STORAGE_KEYS.categories, DEFAULT_CATEGORIES.slice());
+  customCategoryIcons = loadData(STORAGE_KEYS.categoryIcons, {});
+  billsList = loadData(STORAGE_KEYS.bills, []);
+  debtsList = loadData(STORAGE_KEYS.debts, []);
   appSettings = loadData(STORAGE_KEYS.settings, { theme: "light", currency: "₹" });
 
   if (!Array.isArray(transactionsList)) {
@@ -136,6 +156,15 @@ function loadAllData() {
   }
   if (!Array.isArray(recurringList)) {
     recurringList = [];
+  }
+  if (!Array.isArray(billsList)) {
+    billsList = [];
+  }
+  if (!Array.isArray(debtsList)) {
+    debtsList = [];
+  }
+  if (!customCategoryIcons || typeof customCategoryIcons !== "object") {
+    customCategoryIcons = {};
   }
   if (!Array.isArray(categoriesList) || categoriesList.length === 0) {
     categoriesList = DEFAULT_CATEGORIES.slice();
@@ -299,7 +328,7 @@ function getChartTextColor() {
 
 // this function adds a friendly emoji icon next to a category name
 function getCategoryLabelWithIcon(categoryName) {
-  var iconText = CATEGORY_ICONS[categoryName] || "🏷️";
+  var iconText = customCategoryIcons[categoryName] || CATEGORY_ICONS[categoryName] || "🏷️";
   return iconText + " " + categoryName;
 }
 
@@ -356,15 +385,16 @@ function openTransactionsWithFilter(txType, categoryName) {
   renderTransactionsTable();
 }
 
-// this function switches between the 7 pages when a sidebar button is clicked
+// this function switches between the 8 pages when a sidebar button is clicked
 function switchPage(pageName) {
-  var allPages = ["dashboard", "transactions", "budgets", "analytics", "goals", "reports", "settings"];
+  var allPages = ["dashboard", "transactions", "budgets", "analytics", "goals", "bills", "reports", "settings"];
   var pageTitles = {
     dashboard: "Dashboard",
     transactions: "Transactions",
     budgets: "Budgets",
     analytics: "Financial Analytics",
     goals: "Savings Goals",
+    bills: "Bills & Debts",
     reports: "Monthly Reports",
     settings: "Settings"
   };
@@ -402,8 +432,10 @@ function refreshAllViews() {
   renderBudgets();
   renderAnalytics();
   renderGoals();
+  renderBillsAndDebts();
   renderReports();
   renderCategoriesSettings();
+  updateCurrencyConverter();
 }
 
 
@@ -786,9 +818,12 @@ function populateCategoryDropdowns() {
   filterSelect.innerHTML = filterHtml;
   filterSelect.value = previousFilter;
 
-  var expenseSelectIds = ["budgetCategoryInput", "recCategoryInput"];
+  var expenseSelectIds = ["budgetCategoryInput", "billCategoryInput", "csvDefaultCategory"];
   for (var k = 0; k < expenseSelectIds.length; k++) {
     var selectEl = document.getElementById(expenseSelectIds[k]);
+    if (!selectEl) {
+      continue;
+    }
     var currentVal = selectEl.value;
     var optionsHtml = "";
     for (var c = 0; c < categoriesList.length; c++) {
@@ -798,6 +833,26 @@ function populateCategoryDropdowns() {
     if (currentVal && categoriesList.indexOf(currentVal) !== -1) {
       selectEl.value = currentVal;
     }
+  }
+  updateRecurringCategoryDropdown();
+}
+
+// this function updates the recurring form category dropdown based on expense or income type
+function updateRecurringCategoryDropdown() {
+  var recTypeEl = document.getElementById("recTypeInput");
+  var recCatEl = document.getElementById("recCategoryInput");
+  if (!recTypeEl || !recCatEl) {
+    return;
+  }
+  var sourceList = recTypeEl.value === "income" ? INCOME_CATEGORIES : categoriesList;
+  var currentVal = recCatEl.value;
+  var html = "";
+  for (var i = 0; i < sourceList.length; i++) {
+    html += '<option value="' + escapeHtml(sourceList[i]) + '">' + escapeHtml(sourceList[i]) + "</option>";
+  }
+  recCatEl.innerHTML = html;
+  if (currentVal && sourceList.indexOf(currentVal) !== -1) {
+    recCatEl.value = currentVal;
   }
 }
 
@@ -840,6 +895,7 @@ function openTransactionModal(editTxId, defaultType) {
     document.getElementById("txDateInput").value = foundTx.date;
     document.getElementById("txMethodInput").value = foundTx.paymentMethod;
     document.getElementById("txDescInput").value = foundTx.description || "";
+    document.getElementById("txTagsInput").value = Array.isArray(foundTx.tags) ? foundTx.tags.join(", ") : "";
   } else {
     var chosenType = defaultType === "income" ? "income" : "expense";
     var defaultCat = chosenType === "income" ? INCOME_CATEGORIES[0] : categoriesList[0];
@@ -851,6 +907,7 @@ function openTransactionModal(editTxId, defaultType) {
     document.getElementById("txDateInput").value = getTodayDateString();
     document.getElementById("txMethodInput").value = "UPI";
     document.getElementById("txDescInput").value = "";
+    document.getElementById("txTagsInput").value = "";
   }
 
   modal.classList.remove("hidden");
@@ -883,6 +940,8 @@ function handleTransactionSubmit(event) {
   var txCategory = document.getElementById("txCategoryInput").value;
   var txMethod = document.getElementById("txMethodInput").value;
   var txDescription = document.getElementById("txDescInput").value.trim();
+  var rawTags = document.getElementById("txTagsInput").value;
+  var txTags = parseTagsInput(rawTags);
 
   var errorMessage = validateTransactionInputs(amountValue, txDate, txCategory);
   if (errorMessage) {
@@ -891,10 +950,10 @@ function handleTransactionSubmit(event) {
   }
 
   if (editId) {
-    updateExistingTransaction(editId, txType, amountValue, txCategory, txMethod, txDate, txDescription);
+    updateExistingTransaction(editId, txType, amountValue, txCategory, txMethod, txDate, txDescription, txTags);
     showToast("Transaction updated", "success");
   } else {
-    addNewTransaction(txType, amountValue, txCategory, txMethod, txDate, txDescription);
+    addNewTransaction(txType, amountValue, txCategory, txMethod, txDate, txDescription, txTags);
     showToast("Transaction added", "success");
   }
 
@@ -924,8 +983,24 @@ function showTransactionFormError(messageText) {
   showToast(messageText, "error");
 }
 
+// this function splits a comma-separated tag string into a clean array of unique tags
+function parseTagsInput(rawTags) {
+  if (!rawTags) {
+    return [];
+  }
+  var parts = rawTags.split(",");
+  var clean = [];
+  for (var i = 0; i < parts.length; i++) {
+    var trimmed = parts[i].trim();
+    if (trimmed && clean.indexOf(trimmed) === -1) {
+      clean.push(trimmed);
+    }
+  }
+  return clean;
+}
+
 // this function adds a new transaction to the list and saves to LocalStorage
-function addNewTransaction(txType, amountValue, txCategory, txMethod, txDate, txDescription) {
+function addNewTransaction(txType, amountValue, txCategory, txMethod, txDate, txDescription, txTags) {
   var newTransaction = {
     id: createUniqueId("tx"),
     type: txType,
@@ -933,14 +1008,15 @@ function addNewTransaction(txType, amountValue, txCategory, txMethod, txDate, tx
     category: txCategory,
     paymentMethod: txMethod,
     date: txDate,
-    description: txDescription
+    description: txDescription,
+    tags: Array.isArray(txTags) ? txTags : []
   };
   transactionsList.push(newTransaction);
   saveData(STORAGE_KEYS.transactions, transactionsList);
 }
 
 // this function updates an existing transaction by id and saves to LocalStorage
-function updateExistingTransaction(txId, txType, amountValue, txCategory, txMethod, txDate, txDescription) {
+function updateExistingTransaction(txId, txType, amountValue, txCategory, txMethod, txDate, txDescription, txTags) {
   for (var i = 0; i < transactionsList.length; i++) {
     if (transactionsList[i].id === txId) {
       transactionsList[i].type = txType;
@@ -949,6 +1025,7 @@ function updateExistingTransaction(txId, txType, amountValue, txCategory, txMeth
       transactionsList[i].paymentMethod = txMethod;
       transactionsList[i].date = txDate;
       transactionsList[i].description = txDescription;
+      transactionsList[i].tags = Array.isArray(txTags) ? txTags : [];
       break;
     }
   }
@@ -995,7 +1072,8 @@ function renderTransactionsTable() {
   var filteredList = transactionsList.filter(function(item) {
     var descLower = (item.description || "").toLowerCase();
     var catLower = item.category.toLowerCase();
-    var matchesSearch = !searchText || descLower.indexOf(searchText) !== -1 || catLower.indexOf(searchText) !== -1;
+    var tagsLower = Array.isArray(item.tags) ? item.tags.join(" ").toLowerCase() : "";
+    var matchesSearch = !searchText || descLower.indexOf(searchText) !== -1 || catLower.indexOf(searchText) !== -1 || tagsLower.indexOf(searchText) !== -1;
     var matchesDate = !dateFilter || item.date === dateFilter;
     var matchesCategory = categoryFilter === "all" || item.category === categoryFilter;
     var matchesType = typeFilter === "all" || item.type === typeFilter;
@@ -1018,10 +1096,18 @@ function renderTransactionsTable() {
     var amountClass = txItem.type === "income" ? "text-income" : "text-expense";
     var signText = txItem.type === "income" ? "+" : "-";
     var descText = txItem.description ? escapeHtml(txItem.description) : "—";
+    var tagsHtml = "";
+    if (Array.isArray(txItem.tags) && txItem.tags.length > 0) {
+      tagsHtml = '<div class="tx-tags-row">';
+      for (var t = 0; t < txItem.tags.length; t++) {
+        tagsHtml += '<span class="tx-tag">#' + escapeHtml(txItem.tags[t]) + "</span>";
+      }
+      tagsHtml += "</div>";
+    }
 
     rowsHtml += "<tr>";
     rowsHtml += "<td>" + escapeHtml(txItem.date) + "</td>";
-    rowsHtml += "<td>" + descText + "</td>";
+    rowsHtml += "<td>" + descText + tagsHtml + "</td>";
     rowsHtml += '<td><span class="badge badge-neutral">' + escapeHtml(txItem.category) + "</span></td>";
     rowsHtml += "<td>" + escapeHtml(txItem.paymentMethod) + "</td>";
     rowsHtml += '<td><span class="badge ' + badgeClass + '">' + escapeHtml(txItem.type) + "</span></td>";
@@ -1791,7 +1877,9 @@ function handleCurrencyChange() {
 function handleAddCategory(event) {
   event.preventDefault();
   var inputEl = document.getElementById("newCategoryInput");
+  var iconEl = document.getElementById("newCategoryIconInput");
   var newName = inputEl.value.trim();
+  var newIcon = iconEl ? iconEl.value.trim() : "";
 
   if (!newName) {
     return;
@@ -1811,8 +1899,15 @@ function handleAddCategory(event) {
   }
 
   categoriesList.push(newName);
+  if (newIcon) {
+    customCategoryIcons[newName] = newIcon;
+    saveData(STORAGE_KEYS.categoryIcons, customCategoryIcons);
+  }
   saveData(STORAGE_KEYS.categories, categoriesList);
   inputEl.value = "";
+  if (iconEl) {
+    iconEl.value = "🏷️";
+  }
   showToast("Category added: " + newName, "success");
   refreshAllViews();
 }
@@ -1836,7 +1931,7 @@ function renderCategoriesSettings() {
   var chipsHtml = "";
 
   for (var i = 0; i < categoriesList.length; i++) {
-    chipsHtml += '<span class="category-chip">' + escapeHtml(categoriesList[i]);
+    chipsHtml += '<span class="category-chip">' + escapeHtml(getCategoryLabelWithIcon(categoriesList[i]));
     if (categoriesList[i] !== "Other") {
       chipsHtml += '<button type="button" class="chip-delete" id="del-cat-' + i + '" title="Delete category">✕</button>';
     }
@@ -1863,6 +1958,9 @@ function exportAllDataJson() {
     spendwiseGoals: goalsList,
     spendwiseRecurring: recurringList,
     spendwiseCategories: categoriesList,
+    spendwiseCategoryIcons: customCategoryIcons,
+    spendwiseBills: billsList,
+    spendwiseDebts: debtsList,
     spendwiseSettings: appSettings
   };
 
@@ -1891,6 +1989,11 @@ function handleImportJson(event) {
       categoriesList = Array.isArray(imported.spendwiseCategories) && imported.spendwiseCategories.length > 0
         ? imported.spendwiseCategories
         : DEFAULT_CATEGORIES.slice();
+      customCategoryIcons = imported.spendwiseCategoryIcons && typeof imported.spendwiseCategoryIcons === "object"
+        ? imported.spendwiseCategoryIcons
+        : {};
+      billsList = Array.isArray(imported.spendwiseBills) ? imported.spendwiseBills : [];
+      debtsList = Array.isArray(imported.spendwiseDebts) ? imported.spendwiseDebts : [];
       appSettings = imported.spendwiseSettings || { theme: "light", currency: "₹" };
 
       saveAllDataToStorage();
@@ -1906,19 +2009,22 @@ function handleImportJson(event) {
   reader.readAsText(selectedFile);
 }
 
-// this function saves all six arrays/objects to LocalStorage at once
+// this function saves all arrays/objects to LocalStorage at once
 function saveAllDataToStorage() {
   saveData(STORAGE_KEYS.transactions, transactionsList);
   saveData(STORAGE_KEYS.budgets, budgetsList);
   saveData(STORAGE_KEYS.goals, goalsList);
   saveData(STORAGE_KEYS.recurring, recurringList);
   saveData(STORAGE_KEYS.categories, categoriesList);
+  saveData(STORAGE_KEYS.categoryIcons, customCategoryIcons);
+  saveData(STORAGE_KEYS.bills, billsList);
+  saveData(STORAGE_KEYS.debts, debtsList);
   saveData(STORAGE_KEYS.settings, appSettings);
 }
 
 // this function clears all user data after a confirmation prompt
 function clearAllUserData() {
-  var confirmed = confirm("This will erase all transactions, budgets, goals, and recurring items. Continue?");
+  var confirmed = confirm("This will erase all transactions, budgets, goals, bills, debts, and recurring items. Continue?");
   if (!confirmed) {
     return;
   }
@@ -1928,6 +2034,9 @@ function clearAllUserData() {
   goalsList = [];
   recurringList = [];
   categoriesList = DEFAULT_CATEGORIES.slice();
+  customCategoryIcons = {};
+  billsList = [];
+  debtsList = [];
   appSettings = { theme: "light", currency: "₹" };
 
   localStorage.removeItem(STORAGE_KEYS.transactions);
@@ -1935,6 +2044,9 @@ function clearAllUserData() {
   localStorage.removeItem(STORAGE_KEYS.goals);
   localStorage.removeItem(STORAGE_KEYS.recurring);
   localStorage.removeItem(STORAGE_KEYS.categories);
+  localStorage.removeItem(STORAGE_KEYS.categoryIcons);
+  localStorage.removeItem(STORAGE_KEYS.bills);
+  localStorage.removeItem(STORAGE_KEYS.debts);
   localStorage.removeItem(STORAGE_KEYS.settings);
 
   applyTheme();
@@ -1988,7 +2100,20 @@ function loadSampleData() {
   ];
 
   recurringList = [
-    { id: "sample-rec-1", title: "Hostel Wi-Fi Plan", amount: 699, category: "Bills", dayOfMonth: 5, lastAddedMonth: thisMonth }
+    { id: "sample-rec-1", title: "Hostel Wi-Fi Plan", type: "expense", amount: 699, category: "Bills", frequency: "monthly", dayOfMonth: 5, active: true, lastAddedMonth: thisMonth },
+    { id: "sample-rec-2", title: "Streaming Subscription", type: "expense", amount: 199, category: "Entertainment", frequency: "monthly", dayOfMonth: 12, active: true, lastAddedMonth: thisMonth }
+  ];
+
+  var soonDate = new Date();
+  soonDate.setDate(soonDate.getDate() + 3);
+  var soonStr = soonDate.getFullYear() + "-" + padTwoDigits(soonDate.getMonth() + 1) + "-" + padTwoDigits(soonDate.getDate());
+
+  billsList = [
+    { id: "sample-bill-1", title: "Electricity Bill", amount: 1450, dueDate: soonStr, category: "Bills", note: "Meter #4421", paid: false }
+  ];
+  debtsList = [
+    { id: "sample-debt-1", person: "Rahul", amount: 600, direction: "lent", dueDate: soonStr, note: "Weekend dinner split", settled: false },
+    { id: "sample-debt-2", person: "Priya", amount: 350, direction: "borrowed", dueDate: "", note: "Movie tickets", settled: false }
   ];
 
   saveAllDataToStorage();
@@ -2139,13 +2264,15 @@ function buildCompareText(currentVal, previousVal, higherIsBetter) {
   return '<span class="trend-chip ' + chipClass + '">' + arrow + Math.abs(percentDiff) + "% vs prior month</span>";
 }
 
-// this function adds a new recurring monthly expense rule
+// this function adds a new recurring transaction or subscription rule
 function handleRecurringSubmit(event) {
   event.preventDefault();
 
   var titleText = document.getElementById("recTitleInput").value.trim();
+  var recType = document.getElementById("recTypeInput").value;
   var amountVal = parseFloat(document.getElementById("recAmountInput").value);
   var categoryVal = document.getElementById("recCategoryInput").value;
+  var frequencyVal = document.getElementById("recFrequencyInput").value;
   var dayVal = parseInt(document.getElementById("recDayInput").value, 10);
 
   if (!titleText || isNaN(amountVal) || amountVal <= 0 || isNaN(dayVal) || dayVal < 1 || dayVal > 28) {
@@ -2156,23 +2283,39 @@ function handleRecurringSubmit(event) {
   recurringList.push({
     id: createUniqueId("rec"),
     title: titleText,
+    type: recType,
     amount: Math.round(amountVal * 100) / 100,
     category: categoryVal,
+    frequency: frequencyVal,
     dayOfMonth: dayVal,
+    active: true,
     lastAddedMonth: ""
   });
 
   saveData(STORAGE_KEYS.recurring, recurringList);
   document.getElementById("recurringForm").reset();
   document.getElementById("recDayInput").value = "1";
+  updateRecurringCategoryDropdown();
 
   var addedCount = processDueRecurringExpenses();
   if (addedCount > 0) {
-    showToast("Recurring expense saved and added for this month!", "success");
+    showToast("Recurring rule saved and auto-logged!", "success");
   } else {
-    showToast("Recurring expense scheduled", "success");
+    showToast("Recurring rule scheduled", "success");
   }
   refreshAllViews();
+}
+
+// this function pauses or resumes a recurring rule
+function toggleRecurringActive(ruleId) {
+  for (var i = 0; i < recurringList.length; i++) {
+    if (recurringList[i].id === ruleId) {
+      recurringList[i].active = recurringList[i].active === false ? true : false;
+      break;
+    }
+  }
+  saveData(STORAGE_KEYS.recurring, recurringList);
+  renderRecurringList();
 }
 
 // this function removes a recurring expense rule
@@ -2181,31 +2324,57 @@ function deleteRecurringRule(ruleId) {
     return item.id !== ruleId;
   });
   saveData(STORAGE_KEYS.recurring, recurringList);
-  showToast("Recurring expense removed", "success");
+  showToast("Recurring rule removed", "success");
   renderRecurringList();
 }
 
-// this function checks all recurring rules and auto-adds any due expense for this month
+// this function checks all active recurring rules and auto-adds any due entries
 function processDueRecurringExpenses() {
   var today = new Date();
   var currentMonth = getMonthKey(0);
+  var currentYear = String(today.getFullYear());
   var todayDay = today.getDate();
   var addedCount = 0;
 
   for (var i = 0; i < recurringList.length; i++) {
     var rule = recurringList[i];
-    if (todayDay >= rule.dayOfMonth && rule.lastAddedMonth !== currentMonth) {
-      var txDate = currentMonth + "-" + padTwoDigits(rule.dayOfMonth);
+    if (rule.active === false) {
+      continue;
+    }
+    var freq = rule.frequency || "monthly";
+    var ruleType = rule.type || "expense";
+    var isDue = false;
+
+    if (freq === "yearly") {
+      if (todayDay >= rule.dayOfMonth && (!rule.lastAddedMonth || rule.lastAddedMonth.slice(0, 4) !== currentYear)) {
+        isDue = true;
+      }
+    } else if (freq === "weekly") {
+      var weekKey = currentMonth + "-W" + Math.ceil(todayDay / 7);
+      if (rule.lastAddedMonth !== weekKey) {
+        isDue = true;
+        rule._pendingPeriodKey = weekKey;
+      }
+    } else {
+      if (todayDay >= rule.dayOfMonth && rule.lastAddedMonth !== currentMonth) {
+        isDue = true;
+      }
+    }
+
+    if (isDue) {
+      var txDate = freq === "weekly" ? getTodayDateString() : (currentMonth + "-" + padTwoDigits(rule.dayOfMonth));
       transactionsList.push({
         id: createUniqueId("tx"),
-        type: "expense",
+        type: ruleType,
         amount: rule.amount,
         category: rule.category,
         paymentMethod: "UPI",
         date: txDate,
-        description: rule.title + " (Recurring)"
+        description: rule.title + " (Recurring)",
+        tags: ["recurring"]
       });
-      rule.lastAddedMonth = currentMonth;
+      rule.lastAddedMonth = rule._pendingPeriodKey || currentMonth;
+      delete rule._pendingPeriodKey;
       addedCount += 1;
     }
   }
@@ -2217,28 +2386,67 @@ function processDueRecurringExpenses() {
   return addedCount;
 }
 
-// this function renders all recurring monthly expense rules in the Transactions page
+// this function renders all recurring rules and monthly burn summary in Transactions
 function renderRecurringList() {
   var container = document.getElementById("recurringList");
+  var summaryBadge = document.getElementById("recurringSummaryBadge");
+  var monthlyBurn = 0;
+  var activeCount = 0;
+
+  for (var m = 0; m < recurringList.length; m++) {
+    var r = recurringList[m];
+    if (r.active !== false) {
+      activeCount += 1;
+      if ((r.type || "expense") === "expense") {
+        var freq = r.frequency || "monthly";
+        if (freq === "weekly") {
+          monthlyBurn += Number(r.amount) * 4;
+        } else if (freq === "yearly") {
+          monthlyBurn += Number(r.amount) / 12;
+        } else {
+          monthlyBurn += Number(r.amount);
+        }
+      }
+    }
+  }
+
+  if (summaryBadge) {
+    summaryBadge.innerHTML = activeCount + " active • ~" + formatMoney(monthlyBurn) + "/mo burn";
+  }
+
   if (recurringList.length === 0) {
-    container.innerHTML = '<p class="empty-text">No recurring monthly expenses set.</p>';
+    container.innerHTML = '<p class="empty-text">No recurring transactions or subscriptions set.</p>';
     return;
   }
 
   var itemsHtml = "";
   for (var i = 0; i < recurringList.length; i++) {
     var item = recurringList[i];
-    itemsHtml += '<div class="recurring-item">';
+    var isPaused = item.active === false;
+    var itemType = item.type || "expense";
+    var itemFreq = item.frequency || "monthly";
+    var typeBadge = itemType === "income" ? "badge-income" : "badge-expense";
+
+    itemsHtml += '<div class="recurring-item' + (isPaused ? " is-paused" : "") + '">';
     itemsHtml += "<div><strong>" + escapeHtml(item.title) + "</strong> — " + formatMoney(item.amount);
+    itemsHtml += ' <span class="badge ' + typeBadge + '">' + escapeHtml(itemType) + "</span>";
     itemsHtml += ' <span class="badge badge-neutral">' + escapeHtml(item.category) + "</span>";
-    itemsHtml += '<div class="muted-text">Due on day ' + item.dayOfMonth + " every month</div></div>";
+    if (isPaused) {
+      itemsHtml += ' <span class="badge badge-warning">Paused</span>';
+    }
+    itemsHtml += '<div class="muted-text">' + escapeHtml(itemFreq) + " • Day " + item.dayOfMonth + "</div></div>";
+    itemsHtml += '<div class="recurring-actions">';
+    itemsHtml += '<button type="button" class="btn btn-small btn-outline" id="toggle-rec-' + i + '">' + (isPaused ? "Resume" : "Pause") + "</button>";
     itemsHtml += '<button type="button" class="btn btn-small btn-danger" id="del-rec-' + i + '">Remove</button>';
-    itemsHtml += "</div>";
+    itemsHtml += "</div></div>";
   }
 
   container.innerHTML = itemsHtml;
   for (var j = 0; j < recurringList.length; j++) {
     (function(ruleId, idx) {
+      document.getElementById("toggle-rec-" + idx).addEventListener("click", function() {
+        toggleRecurringActive(ruleId);
+      });
       document.getElementById("del-rec-" + idx).addEventListener("click", function() {
         deleteRecurringRule(ruleId);
       });
@@ -2248,12 +2456,546 @@ function renderRecurringList() {
 
 
 // ============================================================================
+// 10B. CSV STATEMENT IMPORT
+// ============================================================================
+
+// this function parses CSV text into rows while respecting quoted commas
+function parseCsvText(rawText) {
+  var lines = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  var result = [];
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (!line) {
+      continue;
+    }
+    var row = [];
+    var current = "";
+    var inQuotes = false;
+    for (var c = 0; c < line.length; c++) {
+      var ch = line.charAt(c);
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+      } else if (ch === "," && !inQuotes) {
+        row.push(current.trim());
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    row.push(current.trim());
+    result.push(row);
+  }
+  return result;
+}
+
+// this function opens the CSV Statement Import modal
+function openCsvImportModal() {
+  document.getElementById("csvImportModal").classList.remove("hidden");
+}
+
+// this function closes the CSV Statement Import modal
+function closeCsvImportModal() {
+  document.getElementById("csvImportModal").classList.add("hidden");
+}
+
+// this function loads a selected .csv file into the CSV textarea and updates preview
+function handleCsvFileSelect(event) {
+  var file = event.target.files[0];
+  if (!file) {
+    return;
+  }
+  var reader = new FileReader();
+  reader.onload = function(loadEvent) {
+    document.getElementById("csvTextInput").value = loadEvent.target.result || "";
+    updateCsvColumnSelectors();
+  };
+  reader.readAsText(file);
+}
+
+// this function populates the CSV column mapping dropdowns from the header row
+function updateCsvColumnSelectors() {
+  var rawText = document.getElementById("csvTextInput").value;
+  var parsed = parseCsvText(rawText);
+  if (parsed.length < 2) {
+    csvParsedState = { headers: [], rows: [] };
+    renderCsvPreview();
+    return;
+  }
+
+  var headers = parsed[0];
+  csvParsedState = { headers: headers, rows: parsed.slice(1) };
+
+  var colSelectIds = ["csvDateCol", "csvDescCol", "csvAmountCol", "csvTypeCol"];
+  for (var s = 0; s < colSelectIds.length; s++) {
+    var sel = document.getElementById(colSelectIds[s]);
+    var html = colSelectIds[s] === "csvTypeCol" ? '<option value="-1">(None — use fallback)</option>' : "";
+    for (var h = 0; h < headers.length; h++) {
+      html += '<option value="' + h + '">' + escapeHtml(headers[h] || ("Column " + (h + 1))) + "</option>";
+    }
+    sel.innerHTML = html;
+  }
+
+  // auto-match common bank CSV column names
+  for (var i = 0; i < headers.length; i++) {
+    var lower = headers[i].toLowerCase();
+    if (lower.indexOf("date") !== -1) {
+      document.getElementById("csvDateCol").value = String(i);
+    } else if (lower.indexOf("desc") !== -1 || lower.indexOf("narration") !== -1 || lower.indexOf("memo") !== -1 || lower.indexOf("merchant") !== -1) {
+      document.getElementById("csvDescCol").value = String(i);
+    } else if (lower.indexOf("amount") !== -1 || lower.indexOf("value") !== -1) {
+      document.getElementById("csvAmountCol").value = String(i);
+    } else if (lower.indexOf("type") !== -1) {
+      document.getElementById("csvTypeCol").value = String(i);
+    }
+  }
+
+  renderCsvPreview();
+}
+
+// this function converts mapped CSV rows into SpendWise transaction objects
+function getMappedCsvRows() {
+  if (csvParsedState.rows.length === 0) {
+    return [];
+  }
+  var dateIdx = parseInt(document.getElementById("csvDateCol").value, 10);
+  var descIdx = parseInt(document.getElementById("csvDescCol").value, 10);
+  var amtIdx = parseInt(document.getElementById("csvAmountCol").value, 10);
+  var typeIdx = parseInt(document.getElementById("csvTypeCol").value, 10);
+  var fallbackType = document.getElementById("csvDefaultType").value;
+  var defaultCat = document.getElementById("csvDefaultCategory").value || "Other";
+  var defaultMethod = document.getElementById("csvDefaultMethod").value || "Card";
+
+  var mapped = [];
+  for (var i = 0; i < csvParsedState.rows.length; i++) {
+    var row = csvParsedState.rows[i];
+    var rawAmtStr = (row[amtIdx] || "").replace(/[^0-9.\-]/g, "");
+    var rawAmt = parseFloat(rawAmtStr);
+    if (isNaN(rawAmt) || rawAmt === 0) {
+      continue;
+    }
+
+    var rawDate = (row[dateIdx] || "").trim();
+    var normalizedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getTodayDateString();
+    var desc = (row[descIdx] || "").trim() || "CSV Import";
+
+    var txType = "expense";
+    if (typeIdx >= 0 && row[typeIdx]) {
+      var typeText = row[typeIdx].toLowerCase();
+      txType = (typeText.indexOf("inc") !== -1 || typeText.indexOf("credit") !== -1 || typeText.indexOf("cr") !== -1) ? "income" : "expense";
+    } else if (fallbackType === "income") {
+      txType = "income";
+    } else if (fallbackType === "auto") {
+      txType = rawAmt > 0 ? "income" : "expense";
+    }
+
+    mapped.push({
+      id: createUniqueId("csv"),
+      type: txType,
+      amount: Math.round(Math.abs(rawAmt) * 100) / 100,
+      category: txType === "income" ? INCOME_CATEGORIES[0] : defaultCat,
+      paymentMethod: defaultMethod,
+      date: normalizedDate,
+      description: desc,
+      tags: ["csv-import"]
+    });
+  }
+  return mapped;
+}
+
+// this function renders the live preview table inside the CSV import modal
+function renderCsvPreview() {
+  var rows = getMappedCsvRows();
+  var previewBody = document.getElementById("csvPreviewBody");
+  var countEl = document.getElementById("csvPreviewCount");
+  var confirmBtn = document.getElementById("confirmCsvImportBtn");
+
+  countEl.innerHTML = rows.length + " valid rows ready";
+  confirmBtn.disabled = rows.length === 0;
+
+  if (rows.length === 0) {
+    previewBody.innerHTML = '<tr><td colspan="4" class="empty-state">Upload or paste CSV data to preview rows.</td></tr>';
+    return;
+  }
+
+  var maxPreview = Math.min(rows.length, 8);
+  var html = "";
+  for (var i = 0; i < maxPreview; i++) {
+    var r = rows[i];
+    var badgeClass = r.type === "income" ? "badge-income" : "badge-expense";
+    html += "<tr>";
+    html += "<td>" + escapeHtml(r.date) + "</td>";
+    html += "<td>" + escapeHtml(r.description) + "</td>";
+    html += '<td><span class="badge ' + badgeClass + '">' + escapeHtml(r.type) + "</span></td>";
+    html += '<td class="text-right">' + formatMoney(r.amount) + "</td>";
+    html += "</tr>";
+  }
+  previewBody.innerHTML = html;
+}
+
+// this function imports all validated CSV rows into transactionsList
+function confirmCsvImport() {
+  var rows = getMappedCsvRows();
+  if (rows.length === 0) {
+    return;
+  }
+  for (var i = 0; i < rows.length; i++) {
+    transactionsList.push(rows[i]);
+  }
+  saveData(STORAGE_KEYS.transactions, transactionsList);
+  closeCsvImportModal();
+  document.getElementById("csvTextInput").value = "";
+  document.getElementById("csvFileInput").value = "";
+  csvParsedState = { headers: [], rows: [] };
+  renderCsvPreview();
+  refreshAllViews();
+  showToast("Imported " + rows.length + " transaction(s) from CSV!", "success");
+}
+
+
+// ============================================================================
+// 10C. BILL REMINDERS & DEBT / IOU TRACKER
+// ============================================================================
+
+// this function adds a new bill reminder
+function handleBillSubmit(event) {
+  event.preventDefault();
+  var title = document.getElementById("billTitleInput").value.trim();
+  var amount = parseFloat(document.getElementById("billAmountInput").value);
+  var dueDate = document.getElementById("billDueDateInput").value;
+  var category = document.getElementById("billCategoryInput").value || "Bills";
+  var note = document.getElementById("billNoteInput").value.trim();
+
+  if (!title || isNaN(amount) || amount <= 0 || !dueDate) {
+    showToast("Please fill bill name, valid amount, and due date.", "error");
+    return;
+  }
+
+  billsList.push({
+    id: createUniqueId("bill"),
+    title: title,
+    amount: Math.round(amount * 100) / 100,
+    dueDate: dueDate,
+    category: category,
+    note: note,
+    paid: false
+  });
+
+  saveData(STORAGE_KEYS.bills, billsList);
+  document.getElementById("billForm").reset();
+  showToast("Bill reminder added", "success");
+  renderBillsAndDebts();
+}
+
+// this function marks a bill as paid and logs an expense transaction
+function markBillPaid(billId) {
+  for (var i = 0; i < billsList.length; i++) {
+    if (billsList[i].id === billId && !billsList[i].paid) {
+      billsList[i].paid = true;
+      addNewTransaction(
+        "expense",
+        billsList[i].amount,
+        billsList[i].category || "Bills",
+        "UPI",
+        getTodayDateString(),
+        billsList[i].title + " (Bill Paid)",
+        ["bill"]
+      );
+      break;
+    }
+  }
+  saveData(STORAGE_KEYS.bills, billsList);
+  showToast("Bill marked paid & expense logged!", "success");
+  refreshAllViews();
+}
+
+// this function deletes a bill reminder
+function deleteBill(billId) {
+  billsList = billsList.filter(function(item) {
+    return item.id !== billId;
+  });
+  saveData(STORAGE_KEYS.bills, billsList);
+  showToast("Bill reminder removed", "success");
+  renderBillsAndDebts();
+}
+
+// this function adds a new IOU / Debt entry
+function handleDebtSubmit(event) {
+  event.preventDefault();
+  var person = document.getElementById("debtPersonInput").value.trim();
+  var amount = parseFloat(document.getElementById("debtAmountInput").value);
+  var direction = document.getElementById("debtDirectionInput").value;
+  var dueDate = document.getElementById("debtDueDateInput").value;
+  var note = document.getElementById("debtNoteInput").value.trim();
+
+  if (!person || isNaN(amount) || amount <= 0) {
+    showToast("Please enter person name and valid amount.", "error");
+    return;
+  }
+
+  debtsList.push({
+    id: createUniqueId("debt"),
+    person: person,
+    amount: Math.round(amount * 100) / 100,
+    direction: direction,
+    dueDate: dueDate,
+    note: note,
+    settled: false
+  });
+
+  saveData(STORAGE_KEYS.debts, debtsList);
+  document.getElementById("debtForm").reset();
+  showToast("IOU entry added", "success");
+  renderBillsAndDebts();
+}
+
+// this function settles a debt and logs the corresponding transaction
+function settleDebt(debtId) {
+  for (var i = 0; i < debtsList.length; i++) {
+    if (debtsList[i].id === debtId && !debtsList[i].settled) {
+      debtsList[i].settled = true;
+      var isLent = debtsList[i].direction === "lent";
+      addNewTransaction(
+        isLent ? "income" : "expense",
+        debtsList[i].amount,
+        isLent ? "Other Income" : "Other",
+        "UPI",
+        getTodayDateString(),
+        (isLent ? "Repayment from " : "Paid back ") + debtsList[i].person,
+        ["iou"]
+      );
+      break;
+    }
+  }
+  saveData(STORAGE_KEYS.debts, debtsList);
+  showToast("IOU settled & transaction logged!", "success");
+  refreshAllViews();
+}
+
+// this function deletes a debt entry
+function deleteDebt(debtId) {
+  debtsList = debtsList.filter(function(item) {
+    return item.id !== debtId;
+  });
+  saveData(STORAGE_KEYS.debts, debtsList);
+  showToast("IOU entry removed", "success");
+  renderBillsAndDebts();
+}
+
+// this function renders KPI summaries, bill reminders, and debt tracker lists
+function renderBillsAndDebts() {
+  var todayStr = getTodayDateString();
+  var todayMs = new Date(todayStr + "T00:00:00").getTime();
+
+  var unpaidTotal = 0;
+  var unpaidCount = 0;
+  var overdueCount = 0;
+
+  for (var i = 0; i < billsList.length; i++) {
+    var b = billsList[i];
+    if (!b.paid) {
+      unpaidTotal += Number(b.amount);
+      unpaidCount += 1;
+      if (b.dueDate < todayStr) {
+        overdueCount += 1;
+      }
+    }
+  }
+
+  var owedToYou = 0;
+  var youOwe = 0;
+  for (var d = 0; d < debtsList.length; d++) {
+    var debt = debtsList[d];
+    if (!debt.settled) {
+      if (debt.direction === "lent") {
+        owedToYou += Number(debt.amount);
+      } else {
+        youOwe += Number(debt.amount);
+      }
+    }
+  }
+
+  document.getElementById("billsTotalDue").innerHTML = formatMoney(unpaidTotal);
+  document.getElementById("billsDueCountLabel").innerHTML = unpaidCount + " upcoming bill(s)";
+  document.getElementById("billsOverdueCount").innerHTML = String(overdueCount);
+  document.getElementById("debtsOwedToYou").innerHTML = formatMoney(owedToYou);
+  document.getElementById("debtsYouOwe").innerHTML = formatMoney(youOwe);
+
+  // Render Bills List
+  var billsContainer = document.getElementById("billsList");
+  if (billsList.length === 0) {
+    billsContainer.innerHTML = '<p class="empty-text">No bill reminders added yet.</p>';
+  } else {
+    var sortedBills = billsList.slice().sort(function(a, b) {
+      if (a.paid !== b.paid) {
+        return a.paid ? 1 : -1;
+      }
+      return a.dueDate > b.dueDate ? 1 : -1;
+    });
+    var billsHtml = "";
+    for (var bi = 0; bi < sortedBills.length; bi++) {
+      var bill = sortedBills[bi];
+      var statusBadge = "";
+      if (bill.paid) {
+        statusBadge = '<span class="badge badge-income">Paid</span>';
+      } else if (bill.dueDate < todayStr) {
+        statusBadge = '<span class="badge badge-expense">Overdue</span>';
+      } else {
+        var diffDays = Math.ceil((new Date(bill.dueDate + "T00:00:00").getTime() - todayMs) / 86400000);
+        if (diffDays <= 5) {
+          statusBadge = '<span class="badge badge-warning">Due in ' + diffDays + "d</span>";
+        } else {
+          statusBadge = '<span class="badge badge-neutral">Due ' + escapeHtml(bill.dueDate) + "</span>";
+        }
+      }
+      billsHtml += '<div class="recurring-item' + (bill.paid ? " item-paid" : "") + '">';
+      billsHtml += "<div><strong>" + escapeHtml(bill.title) + "</strong> — " + formatMoney(bill.amount) + " " + statusBadge;
+      billsHtml += '<div class="muted-text">' + escapeHtml(bill.category) + (bill.note ? " • " + escapeHtml(bill.note) : "") + "</div></div>";
+      billsHtml += '<div class="recurring-actions">';
+      if (!bill.paid) {
+        billsHtml += '<button type="button" class="btn btn-small btn-primary" id="pay-bill-' + bi + '">Mark Paid</button>';
+      }
+      billsHtml += '<button type="button" class="btn btn-small btn-danger" id="del-bill-' + bi + '">Delete</button>';
+      billsHtml += "</div></div>";
+    }
+    billsContainer.innerHTML = billsHtml;
+    for (var bj = 0; bj < sortedBills.length; bj++) {
+      (function(billObj, idx) {
+        var payBtn = document.getElementById("pay-bill-" + idx);
+        if (payBtn) {
+          payBtn.addEventListener("click", function() {
+            markBillPaid(billObj.id);
+          });
+        }
+        document.getElementById("del-bill-" + idx).addEventListener("click", function() {
+          deleteBill(billObj.id);
+        });
+      })(sortedBills[bj], bj);
+    }
+  }
+
+  // Render Debts List
+  var debtsContainer = document.getElementById("debtsList");
+  if (debtsList.length === 0) {
+    debtsContainer.innerHTML = '<p class="empty-text">No IOUs or debts tracked yet.</p>';
+  } else {
+    var debtsHtml = "";
+    for (var di = 0; di < debtsList.length; di++) {
+      var item = debtsList[di];
+      var dirBadge = item.direction === "lent"
+        ? '<span class="badge badge-income">Lent</span>'
+        : '<span class="badge badge-expense">Borrowed</span>';
+      var settledBadge = item.settled ? ' <span class="badge badge-neutral">Settled</span>' : "";
+      debtsHtml += '<div class="recurring-item' + (item.settled ? " item-paid" : "") + '">';
+      debtsHtml += "<div><strong>" + escapeHtml(item.person) + "</strong> — " + formatMoney(item.amount) + " " + dirBadge + settledBadge;
+      debtsHtml += '<div class="muted-text">' + (item.note ? escapeHtml(item.note) : "IOU") + (item.dueDate ? " • Due " + escapeHtml(item.dueDate) : "") + "</div></div>";
+      debtsHtml += '<div class="recurring-actions">';
+      if (!item.settled) {
+        debtsHtml += '<button type="button" class="btn btn-small btn-primary" id="settle-debt-' + di + '">Settle</button>';
+      }
+      debtsHtml += '<button type="button" class="btn btn-small btn-danger" id="del-debt-' + di + '">Delete</button>';
+      debtsHtml += "</div></div>";
+    }
+    debtsContainer.innerHTML = debtsHtml;
+    for (var dj = 0; dj < debtsList.length; dj++) {
+      (function(debtObj, idx) {
+        var settleBtn = document.getElementById("settle-debt-" + idx);
+        if (settleBtn) {
+          settleBtn.addEventListener("click", function() {
+            settleDebt(debtObj.id);
+          });
+        }
+        document.getElementById("del-debt-" + idx).addEventListener("click", function() {
+          deleteDebt(debtObj.id);
+        });
+      })(debtsList[dj], dj);
+    }
+  }
+}
+
+
+// ============================================================================
+// 10D. CURRENCY CONVERTER & MULTI-CURRENCY DATA CONVERSION
+// ============================================================================
+
+// this function converts an amount between two currency symbols using reference rates
+function convertCurrencyAmount(amount, fromSymbol, toSymbol) {
+  var fromInfo = CURRENCY_RATES[fromSymbol] || CURRENCY_RATES["$"];
+  var toInfo = CURRENCY_RATES[toSymbol] || CURRENCY_RATES["$"];
+  var usdAmount = amount / fromInfo.rateFromUsd;
+  return usdAmount * toInfo.rateFromUsd;
+}
+
+// this function updates the live currency converter display in Settings
+function updateCurrencyConverter() {
+  var amtEl = document.getElementById("convAmountInput");
+  var fromEl = document.getElementById("convFromSelect");
+  var toEl = document.getElementById("convToSelect");
+  var resEl = document.getElementById("convResultDisplay");
+  if (!amtEl || !fromEl || !toEl || !resEl) {
+    return;
+  }
+  var val = parseFloat(amtEl.value) || 0;
+  var fromSym = fromEl.value;
+  var toSym = toEl.value;
+  var converted = convertCurrencyAmount(val, fromSym, toSym);
+  var fromCode = (CURRENCY_RATES[fromSym] || { code: fromSym }).code;
+  var toCode = (CURRENCY_RATES[toSym] || { code: toSym }).code;
+  resEl.innerHTML = val.toLocaleString("en-IN", { maximumFractionDigits: 2 }) + " " + fromCode + " = " + converted.toLocaleString("en-IN", { maximumFractionDigits: 2 }) + " " + toCode;
+}
+
+// this function swaps the From and To currencies in the converter
+function swapConverterCurrencies() {
+  var fromEl = document.getElementById("convFromSelect");
+  var toEl = document.getElementById("convToSelect");
+  var temp = fromEl.value;
+  fromEl.value = toEl.value;
+  toEl.value = temp;
+  updateCurrencyConverter();
+}
+
+// this function converts all stored monetary amounts from From currency to To currency
+function convertAllAppCurrency() {
+  var fromCurrency = document.getElementById("convFromSelect").value;
+  var targetCurrency = document.getElementById("convToSelect").value;
+  if (targetCurrency === fromCurrency) {
+    showToast("Select two different currencies to convert.", "error");
+    return;
+  }
+  var factor = convertCurrencyAmount(1, fromCurrency, targetCurrency);
+  for (var i = 0; i < transactionsList.length; i++) {
+    transactionsList[i].amount = Math.round(transactionsList[i].amount * factor * 100) / 100;
+  }
+  for (var b = 0; b < budgetsList.length; b++) {
+    budgetsList[b].limit = Math.round(budgetsList[b].limit * factor * 100) / 100;
+  }
+  for (var g = 0; g < goalsList.length; g++) {
+    goalsList[g].target = Math.round(goalsList[g].target * factor * 100) / 100;
+    goalsList[g].saved = Math.round(goalsList[g].saved * factor * 100) / 100;
+  }
+  for (var r = 0; r < recurringList.length; r++) {
+    recurringList[r].amount = Math.round(recurringList[r].amount * factor * 100) / 100;
+  }
+  for (var bl = 0; bl < billsList.length; bl++) {
+    billsList[bl].amount = Math.round(billsList[bl].amount * factor * 100) / 100;
+  }
+  for (var d = 0; d < debtsList.length; d++) {
+    debtsList[d].amount = Math.round(debtsList[d].amount * factor * 100) / 100;
+  }
+  appSettings.currency = targetCurrency;
+  document.getElementById("settingsCurrencySelect").value = targetCurrency;
+  saveAllDataToStorage();
+  refreshAllViews();
+  showToast("Converted all amounts from " + fromCurrency + " to " + targetCurrency, "success");
+}
+
+
+// ============================================================================
 // 11. START-UP CODE (Event Listeners & Initial App Launch)
 // ============================================================================
 
 // this function attaches all static button, form, and navigation event listeners
 function setupEventListeners() {
-  var pageNames = ["dashboard", "transactions", "budgets", "analytics", "goals", "reports", "settings"];
+  var pageNames = ["dashboard", "transactions", "budgets", "analytics", "goals", "bills", "reports", "settings"];
   for (var i = 0; i < pageNames.length; i++) {
     (function(pageName) {
       document.getElementById("nav-" + pageName).addEventListener("click", function() {
@@ -2303,7 +3045,26 @@ function setupEventListeners() {
     renderTransactionsTable();
   });
 
+  document.getElementById("recTypeInput").addEventListener("change", updateRecurringCategoryDropdown);
   document.getElementById("recurringForm").addEventListener("submit", handleRecurringSubmit);
+  document.getElementById("openCsvImportBtn").addEventListener("click", openCsvImportModal);
+  document.getElementById("closeCsvModalBtn").addEventListener("click", closeCsvImportModal);
+  document.getElementById("cancelCsvModalBtn").addEventListener("click", closeCsvImportModal);
+  document.getElementById("csvFileInput").addEventListener("change", handleCsvFileSelect);
+  document.getElementById("csvTextInput").addEventListener("input", updateCsvColumnSelectors);
+  document.getElementById("csvDateCol").addEventListener("change", renderCsvPreview);
+  document.getElementById("csvDescCol").addEventListener("change", renderCsvPreview);
+  document.getElementById("csvAmountCol").addEventListener("change", renderCsvPreview);
+  document.getElementById("csvTypeCol").addEventListener("change", renderCsvPreview);
+  document.getElementById("csvDefaultType").addEventListener("change", renderCsvPreview);
+  document.getElementById("confirmCsvImportBtn").addEventListener("click", confirmCsvImport);
+  document.getElementById("billForm").addEventListener("submit", handleBillSubmit);
+  document.getElementById("debtForm").addEventListener("submit", handleDebtSubmit);
+  document.getElementById("convAmountInput").addEventListener("input", updateCurrencyConverter);
+  document.getElementById("convFromSelect").addEventListener("change", updateCurrencyConverter);
+  document.getElementById("convToSelect").addEventListener("change", updateCurrencyConverter);
+  document.getElementById("convSwapBtn").addEventListener("click", swapConverterCurrencies);
+  document.getElementById("convertCurrencyDataBtn").addEventListener("click", convertAllAppCurrency);
   document.getElementById("budgetForm").addEventListener("submit", handleBudgetSubmit);
   document.getElementById("budgetCancelBtn").addEventListener("click", resetBudgetForm);
   document.getElementById("goalForm").addEventListener("submit", handleGoalSubmit);
