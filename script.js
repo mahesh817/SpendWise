@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 23278)
-Total output lines: 2448
-
 // ============================================================================
 // 1. DATA (Global State & Default Data)
 // ============================================================================
@@ -1108,7 +1105,362 @@ function startEditBudget(categoryName) {
   if (index === -1) {
     return;
   }
-  document.getElementById("budgetFormTitle").innerHTML = "✏️ Edit …3278 tokens truncated…   id: createUniqueId("goal"),
+  document.getElementById("budgetFormTitle").innerHTML = "✏️ Edit Budget: " + escapeHtml(categoryName);
+  document.getElementById("budgetEditCategory").value = categoryName;
+  document.getElementById("budgetCategoryInput").value = categoryName;
+  document.getElementById("budgetLimitInput").value = budgetsList[index].limit;
+  document.getElementById("budgetSubmitBtn").innerHTML = "Update Budget";
+  document.getElementById("budgetCancelBtn").classList.remove("hidden");
+}
+
+// this function resets the budget form back to add mode
+function resetBudgetForm() {
+  document.getElementById("budgetFormTitle").innerHTML = "🎯 Set Monthly Category Budget";
+  document.getElementById("budgetEditCategory").value = "";
+  document.getElementById("budgetLimitInput").value = "";
+  document.getElementById("budgetSubmitBtn").innerHTML = "Save Budget";
+  document.getElementById("budgetCancelBtn").classList.add("hidden");
+}
+
+// this function deletes a category budget after confirmation
+function deleteBudget(categoryName) {
+  var confirmed = confirm("Delete monthly budget for " + categoryName + "?");
+  if (!confirmed) {
+    return;
+  }
+  budgetsList = budgetsList.filter(function(item) {
+    return item.category !== categoryName;
+  });
+  if (document.getElementById("budgetEditCategory").value === categoryName) {
+    resetBudgetForm();
+  }
+  saveData(STORAGE_KEYS.budgets, budgetsList);
+  showToast("Budget deleted", "success");
+  refreshAllViews();
+}
+
+// this function displays all category budget cards with progress bars and status warnings
+function renderBudgets() {
+  var container = document.getElementById("budgetsContainer");
+  if (budgetsList.length === 0) {
+    container.innerHTML = '<article class="card empty-state">No budgets set yet. Add a monthly limit above to track your spending.</article>';
+    return;
+  }
+
+  var currentMonth = getMonthKey(0);
+  var cardsHtml = "";
+
+  for (var i = 0; i < budgetsList.length; i++) {
+    var budgetItem = budgetsList[i];
+    var spentAmount = getCategorySpentForMonth(budgetItem.category, currentMonth);
+    var remainingAmount = budgetItem.limit - spentAmount;
+    var percentUsed = budgetItem.limit > 0 ? Math.round((spentAmount / budgetItem.limit) * 100) : 0;
+    var barWidth = percentUsed > 100 ? 100 : percentUsed;
+
+    var colorClass = "green";
+    var statusBadge = '<span class="badge badge-income">On Track (' + percentUsed + "%)</span>";
+    if (percentUsed > 100) {
+      colorClass = "red";
+      statusBadge = '<span class="badge badge-expense">Exceeded (' + percentUsed + "%)</span>";
+    } else if (percentUsed >= 80) {
+      colorClass = "orange";
+      statusBadge = '<span class="badge badge-warning">Near Limit (' + percentUsed + "%)</span>";
+    }
+
+    cardsHtml += '<article class="card">';
+    cardsHtml += '<div class="card-header"><h3>' + escapeHtml(budgetItem.category) + " Budget " + formatMoney(budgetItem.limit) + "</h3>" + statusBadge + "</div>";
+    cardsHtml += '<div class="budget-meta"><span>Amount Spent: <strong>' + formatMoney(spentAmount) + "</strong></span>";
+    cardsHtml += "<span>Remaining: <strong>" + formatMoney(remainingAmount) + "</strong></span></div>";
+    cardsHtml += '<div class="progress-track"><div class="progress-fill ' + colorClass + '" style="width: ' + barWidth + '%;"></div></div>';
+
+    if (percentUsed > 100) {
+      cardsHtml += '<p class="alert-item danger">Alert: You exceeded your ' + escapeHtml(budgetItem.category) + " budget by " + formatMoney(Math.abs(remainingAmount)) + ".</p>";
+    } else if (percentUsed >= 80) {
+      cardsHtml += '<p class="alert-item">Warning: You have reached ' + percentUsed + "% of your " + escapeHtml(budgetItem.category) + " budget.</p>";
+    }
+
+    cardsHtml += '<div class="card-actions">';
+    cardsHtml += '<button type="button" class="btn btn-small btn-outline" id="edit-budget-' + i + '">Edit</button>';
+    cardsHtml += '<button type="button" class="btn btn-small btn-danger" id="del-budget-' + i + '">Delete</button>';
+    cardsHtml += "</div></article>";
+  }
+
+  container.innerHTML = cardsHtml;
+  attachBudgetCardButtons();
+}
+
+// this function connects click listeners to budget Edit and Delete buttons
+function attachBudgetCardButtons() {
+  for (var i = 0; i < budgetsList.length; i++) {
+    (function(categoryName, idx) {
+      document.getElementById("edit-budget-" + idx).addEventListener("click", function() {
+        startEditBudget(categoryName);
+      });
+      document.getElementById("del-budget-" + idx).addEventListener("click", function() {
+        deleteBudget(categoryName);
+      });
+    })(budgetsList[i].category, i);
+  }
+}
+
+
+// ============================================================================
+// 6. ANALYTICS (Pie, Bar & Line Charts + Key Spending Stats)
+// ============================================================================
+
+// this function updates analytics insight cards and redraws all three analytics charts
+function renderAnalytics() {
+  var currentMonth = getMonthKey(0);
+  var lastMonth = getMonthKey(-1);
+
+  var breakdown = getCategoryBreakdownList(currentMonth);
+  if (breakdown.length > 0) {
+    document.getElementById("analyticsTopCategory").innerHTML = escapeHtml(breakdown[0].category);
+    document.getElementById("analyticsTopCategoryAmount").innerHTML = formatMoney(breakdown[0].total) + " spent this month";
+  } else {
+    document.getElementById("analyticsTopCategory").innerHTML = "No data";
+    document.getElementById("analyticsTopCategoryAmount").innerHTML = "No expenses this month";
+  }
+
+  var thisMonthExpense = getMonthTotalByType(currentMonth, "expense");
+  var daysElapsed = new Date().getDate();
+  var avgDaily = daysElapsed > 0 ? thisMonthExpense / daysElapsed : 0;
+  document.getElementById("analyticsAvgDaily").innerHTML = formatMoney(avgDaily);
+
+  var lastMonthExpense = getMonthTotalByType(lastMonth, "expense");
+  var compareEl = document.getElementById("analyticsMonthCompare");
+  var compareSubEl = document.getElementById("analyticsMonthCompareSub");
+
+  if (lastMonthExpense === 0 && thisMonthExpense === 0) {
+    compareEl.innerHTML = "0%";
+    compareSubEl.innerHTML = "No expenses in either month";
+  } else if (lastMonthExpense === 0) {
+    compareEl.innerHTML = "↑ New";
+    compareSubEl.innerHTML = formatMoney(thisMonthExpense) + " vs " + formatMoney(0) + " last month";
+  } else {
+    var diffPercent = Math.round(((thisMonthExpense - lastMonthExpense) / lastMonthExpense) * 100);
+    var arrow = diffPercent >= 0 ? "↑ " : "↓ ";
+    compareEl.innerHTML = arrow + Math.abs(diffPercent) + "%";
+    compareSubEl.innerHTML = formatMoney(thisMonthExpense) + " vs " + formatMoney(lastMonthExpense) + " last month";
+  }
+
+  if (activePageName === "analytics") {
+    renderAnalyticsCharts();
+  }
+}
+
+// this function destroys old analytics charts and creates fresh ones
+function renderAnalyticsCharts() {
+  var pieBox = document.getElementById("analyticsPieBox");
+  var barBox = document.getElementById("analyticsBarBox");
+  var lineBox = document.getElementById("analyticsLineBox");
+
+  if (analyticsPieChartObj) {
+    analyticsPieChartObj.destroy();
+    analyticsPieChartObj = null;
+  }
+  if (analyticsBarChartObj) {
+    analyticsBarChartObj.destroy();
+    analyticsBarChartObj = null;
+  }
+  if (analyticsLineChartObj) {
+    analyticsLineChartObj.destroy();
+    analyticsLineChartObj = null;
+  }
+
+  if (typeof Chart === "undefined") {
+    pieBox.innerHTML = '<div class="chart-empty">Chart.js could not load.</div>';
+    barBox.innerHTML = '<div class="chart-empty">Chart.js could not load.</div>';
+    lineBox.innerHTML = '<div class="chart-empty">Chart.js could not load.</div>';
+    return;
+  }
+
+  drawCategoryPieChart(pieBox, "analyticsPieChart", "pie", function(chart) {
+    analyticsPieChartObj = chart;
+  });
+  drawSixMonthBarChart(barBox, "analyticsBarChart", function(chart) {
+    analyticsBarChartObj = chart;
+  });
+  drawDailyTrendLineChart(lineBox, "analyticsLineChart", function(chart) {
+    analyticsLineChartObj = chart;
+  });
+}
+
+// this function draws a 6-month Income vs Expense bar chart inside a given box
+function drawSixMonthBarChart(containerBox, canvasId, saveCallback) {
+  var monthKeys = [];
+  for (var offset = -5; offset <= 0; offset++) {
+    monthKeys.push(getMonthKey(offset));
+  }
+
+  var labelsList = monthKeys.map(function(key) {
+    return formatMonthLabel(key);
+  });
+  var incomeValues = monthKeys.map(function(key) {
+    return getMonthTotalByType(key, "income");
+  });
+  var expenseValues = monthKeys.map(function(key) {
+    return getMonthTotalByType(key, "expense");
+  });
+
+  containerBox.innerHTML = '<canvas id="' + canvasId + '"></canvas>';
+  var ctx = document.getElementById(canvasId).getContext("2d");
+  var textColor = getChartTextColor();
+
+  var newChart = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: labelsList,
+      datasets: [
+        {
+          label: "Income",
+          data: incomeValues,
+          backgroundColor: "#16a34a",
+          borderRadius: 6
+        },
+        {
+          label: "Expenses",
+          data: expenseValues,
+          backgroundColor: "#dc2626",
+          borderRadius: 6
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: textColor } }
+      },
+      scales: {
+        x: { ticks: { color: textColor } },
+        y: { beginAtZero: true, ticks: { color: textColor } }
+      }
+    }
+  });
+  saveCallback(newChart);
+}
+
+// this function draws a pie or doughnut chart for this month's expense categories
+function drawCategoryPieChart(containerBox, canvasId, chartType, saveCallback) {
+  var currentMonth = getMonthKey(0);
+  var breakdown = getCategoryBreakdownList(currentMonth);
+
+  if (breakdown.length === 0) {
+    containerBox.innerHTML = '<div class="chart-empty">No expenses recorded for this month yet.</div>';
+    return;
+  }
+
+  var labelsList = breakdown.map(function(item) {
+    return item.category;
+  });
+  var amountsList = breakdown.map(function(item) {
+    return item.total;
+  });
+  var sliceColors = ["#2563eb", "#16a34a", "#d97706", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#64748b"];
+
+  containerBox.innerHTML = '<canvas id="' + canvasId + '"></canvas>';
+  var ctx = document.getElementById(canvasId).getContext("2d");
+
+  var newChart = new Chart(ctx, {
+    type: chartType,
+    data: {
+      labels: labelsList,
+      datasets: [{
+        data: amountsList,
+        backgroundColor: sliceColors
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { color: getChartTextColor() }
+        }
+      }
+    }
+  });
+  saveCallback(newChart);
+}
+
+// this function draws a daily spending line chart for the current month
+function drawDailyTrendLineChart(containerBox, canvasId, saveCallback) {
+  var currentMonth = getMonthKey(0);
+  var daysToday = new Date().getDate();
+  var dayLabels = [];
+  var dailyTotals = [];
+
+  for (var dayNum = 1; dayNum <= daysToday; dayNum++) {
+    var dateKey = currentMonth + "-" + padTwoDigits(dayNum);
+    dayLabels.push(String(dayNum));
+
+    var dayExpenses = transactionsList.filter(function(item) {
+      return item.type === "expense" && item.date === dateKey;
+    });
+    var daySum = dayExpenses.reduce(function(sum, item) {
+      return sum + Number(item.amount);
+    }, 0);
+    dailyTotals.push(daySum);
+  }
+
+  containerBox.innerHTML = '<canvas id="' + canvasId + '"></canvas>';
+  var ctx = document.getElementById(canvasId).getContext("2d");
+  var textColor = getChartTextColor();
+
+  var newChart = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: dayLabels,
+      datasets: [{
+        label: "Daily Spending",
+        data: dailyTotals,
+        borderColor: "#2563eb",
+        backgroundColor: "rgba(37, 99, 235, 0.14)",
+        fill: true,
+        tension: 0.3
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: textColor } }
+      },
+      scales: {
+        x: { ticks: { color: textColor } },
+        y: { beginAtZero: true, ticks: { color: textColor } }
+      }
+    }
+  });
+  saveCallback(newChart);
+}
+
+
+// ============================================================================
+// 7. GOALS (Create Savings Goals, Add Money, Days Left & Delete)
+// ============================================================================
+
+// this function creates a new savings goal and saves it to LocalStorage
+function handleGoalSubmit(event) {
+  event.preventDefault();
+
+  var goalName = document.getElementById("goalNameInput").value.trim();
+  var targetAmount = parseFloat(document.getElementById("goalTargetInput").value);
+  var initialSaved = parseFloat(document.getElementById("goalSavedInput").value || "0");
+  var targetDate = document.getElementById("goalDateInput").value;
+
+  if (!goalName || isNaN(targetAmount) || targetAmount <= 0 || !targetDate) {
+    showToast("Please fill goal name, target amount (> 0), and target date.", "error");
+    return;
+  }
+  if (isNaN(initialSaved) || initialSaved < 0) {
+    initialSaved = 0;
+  }
+
+  goalsList.push({
+    id: createUniqueId("goal"),
     name: goalName,
     targetAmount: Math.round(targetAmount * 100) / 100,
     savedAmount: Math.round(initialSaved * 100) / 100,
